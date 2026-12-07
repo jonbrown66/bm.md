@@ -30,7 +30,8 @@
                     "enum": [
                       "botanical",
                       "kiko",
-                      "professional"
+                      "professional",
+                      "sana"
                     ],
                     "type": "string",
                     "default": "professional",
