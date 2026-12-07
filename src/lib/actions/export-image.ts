@@ -9,6 +9,10 @@ const IMAGE_EXPORT_DPR = 2
 const { saveAs } = fileSaver
 
 async function createPreviewSnapshot(): Promise<CaptureResult | null> {
+  if (import.meta.env.SSR) {
+    return null
+  }
+
   return withPreviewImageCaptions(async ({ content }) => {
     const { snapdom } = await import('@zumer/snapdom')
     return snapdom(content)

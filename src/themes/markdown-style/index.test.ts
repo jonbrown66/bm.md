@@ -20,6 +20,7 @@ describe('markdown styles', () => {
       'botanical',
       'kiko',
       'professional',
+      'sana',
     ])
 
     const loaderPath = fileURLToPath(new URL('./loader.ts', import.meta.url))
@@ -28,6 +29,7 @@ describe('markdown styles', () => {
     expect(loaderSource).toContain('botanical:')
     expect(loaderSource).toContain('kiko:')
     expect(loaderSource).toContain('professional:')
+    expect(loaderSource).toContain('sana:')
     expect(loaderSource).not.toContain('\'ayu-light\'')
     expect(loaderSource).not.toContain('\'maximalism\'')
     expect(await loadMarkdownStyleCss('ayu-light')).toBeUndefined()
@@ -121,5 +123,24 @@ describe('markdown styles', () => {
     const source = await readFile(cssPath, 'utf8')
 
     expect(getRule(source, '#bm-md h2')).toContain('color: #b8860b')
+  })
+
+  it('registers and loads sana theme css', async () => {
+    expect(markdownStyles).toContainEqual({ id: 'sana', name: 'Sana' })
+
+    const css = await loadMarkdownStyleCss('sana')
+    const cssPath = fileURLToPath(new URL('./sana.css', import.meta.url))
+    const loaderPath = fileURLToPath(new URL('./loader.ts', import.meta.url))
+    const source = await readFile(cssPath, 'utf8')
+    const loaderSource = await readFile(loaderPath, 'utf8')
+
+    expect(css).not.toBeUndefined()
+    expect(loaderSource).toContain('sana: async () =>')
+    expect(loaderSource).toContain('import(\'./sana.css?raw\')')
+    expect(source).toContain('background-color: transparent')
+    expect(source).toContain('#bm-md h2 .bm-heading-index')
+    expect(source).toContain('border-right: 1px solid #cbd5e1')
+    expect(getRule(source, '#bm-md h2::before')).toContain('content: none')
+    expect(getRule(source, '#bm-md h3')).toContain('border-left: none')
   })
 })

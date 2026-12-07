@@ -9,27 +9,42 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { editorCommandConfig } from '@/config'
-import { copyImage, exportImage, exportPdf, printPreview } from '@/lib/actions'
 import { trackEvent } from '@/lib/analytics'
 
 export function ExportButton() {
   const onCopyClick = async () => {
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('copy', 'image', 'button')
+    const { copyImage } = await import('@/lib/actions/export-image')
     await copyImage()
   }
 
   const onExportClick = async () => {
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'image', 'button')
+    const { exportImage } = await import('@/lib/actions/export-image')
     await exportImage()
   }
 
   const onExportPdfClick = async () => {
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'pdf', 'button')
+    const { exportPdf } = await import('@/lib/actions/export-pdf')
     await exportPdf()
   }
 
-  const onPrintClick = () => {
+  const onPrintClick = async () => {
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'print', 'button')
+    const { printPreview } = await import('@/lib/actions/export-pdf')
     printPreview()
   }
 

@@ -4,6 +4,7 @@ import {
   IMAGE_PROCESSING_TIMEOUT_MS,
   ImageProcessingError,
   MAX_ANIMATED_IMAGE_PIXELS,
+  MAX_GIF_FRAMES,
   MAX_IMAGE_FRAME_PIXELS,
   MAX_SOURCE_IMAGE_BYTES,
   MAX_UPLOAD_IMAGE_BYTES,
@@ -164,10 +165,14 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
     const { default: sharp } = await import('sharp')
     sharp.cache({ memory: 32, files: 0, items: 20 })
     const metadata = await sharp(bytes, { limitInputPixels: MAX_ANIMATED_IMAGE_PIXELS }).metadata()
-    if (options.file.size <= maxBytes && ['image/jpeg', 'image/png', 'image/gif'].includes(type)) {
+    const pages = metadata.pages ?? 1
+    if (
+      options.file.size <= maxBytes
+      && ['image/jpeg', 'image/png', 'image/gif'].includes(type)
+      && (type !== 'image/gif' || pages <= MAX_GIF_FRAMES)
+    ) {
       return { ...options, contentType: type, filename: `${options.filename.replace(/\.[^.]*$/, '') || 'image'}.${type === 'image/jpeg' ? 'jpg' : type.split('/')[1]}` }
     }
-    const pages = metadata.pages ?? 1
     const width = metadata.width
     const height = metadata.pageHeight ?? metadata.height
     const framePixels = (width ?? 0) * (height ?? 0)
@@ -175,14 +180,17 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
       throw new ImageProcessingError('图片单帧分辨率过大（超过 4000 万像素），请先缩小图片尺寸')
     }
     const animated = pages > 1
+    const supportsStreamingGif = animated && (type === 'image/gif' || type === 'image/webp')
     const format = animated ? 'gif' : metadata.hasAlpha ? 'png' : 'jpg'
     const contentType = `image/${format === 'jpg' ? 'jpeg' : format}`
-    const deadline = Date.now() + (animated && type === 'image/gif' ? IMAGE_PROCESSING_TIMEOUT_MS : 30_000)
-    const compressLargeGif = async (): Promise<UploadOptions> => {
-      const { compressGif } = await import('./compress-gif.server')
-      const output = await compressGif(bytes, { maxBytes, deadline })
+    const deadline = Date.now() + (supportsStreamingGif ? IMAGE_PROCESSING_TIMEOUT_MS : 30_000)
+    const compressLargeAnimation = async (): Promise<UploadOptions> => {
+      const { compressAnimatedWebp, compressGif } = await import('./compress-gif.server')
+      const output = type === 'image/webp'
+        ? await compressAnimatedWebp(bytes, { maxBytes, maxFrames: MAX_GIF_FRAMES, deadline })
+        : await compressGif(bytes, { maxBytes, maxFrames: MAX_GIF_FRAMES, deadline })
       const result = await sharp(output, { limitInputPixels: MAX_IMAGE_FRAME_PIXELS }).metadata()
-      if (!result.width || !result.height || result.format !== 'gif' || output.byteLength > maxBytes) {
+      if (!result.width || !result.height || result.format !== 'gif' || output.byteLength > maxBytes || (result.pages ?? 1) > MAX_GIF_FRAMES) {
         throw new ImageProcessingError('动图自动压缩结果无效')
       }
       return {
@@ -191,9 +199,9 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
         contentType: 'image/gif',
       }
     }
-    if (animated && framePixels * pages > MAX_ANIMATED_IMAGE_PIXELS) {
-      if (type === 'image/gif') {
-        return await compressLargeGif()
+    if (animated && (pages > MAX_GIF_FRAMES || framePixels * pages > MAX_ANIMATED_IMAGE_PIXELS)) {
+      if (supportsStreamingGif) {
+        return await compressLargeAnimation()
       }
       throw new ImageProcessingError('动图解码量过大，暂不支持自动处理此格式')
     }
@@ -229,7 +237,7 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
           { scale: 0.1, quality: 75 },
         ]
 
-    const sharpDeadline = animated && type === 'image/gif' ? Math.min(deadline, Date.now() + 30_000) : deadline
+    const sharpDeadline = supportsStreamingGif ? Math.min(deadline, Date.now() + 30_000) : deadline
     for (const { scale, quality } of attempts) {
       const remainingSeconds = Math.floor((sharpDeadline - Date.now()) / 1000)
       if (remainingSeconds < 1) {
@@ -264,8 +272,8 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
         output = await pipeline.timeout({ seconds: Math.max(1, attemptTimeoutSeconds) }).toBuffer()
       }
       catch (error) {
-        if (animated && type === 'image/gif') {
-          return await compressLargeGif()
+        if (supportsStreamingGif) {
+          return await compressLargeAnimation()
         }
         throw error
       }
@@ -278,8 +286,8 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
       }
     }
 
-    if (animated && type === 'image/gif') {
-      return await compressLargeGif()
+    if (supportsStreamingGif) {
+      return await compressLargeAnimation()
     }
     throw new ImageProcessingError(animated
       ? `无法在保留动画的情况下压缩至 ${sizeLabel}，请先手动压缩动图`
@@ -288,6 +296,15 @@ export async function prepareUploadImage(options: UploadOptions): Promise<Upload
   catch (error) {
     if (error instanceof ImageProcessingError) {
       throw error
+    }
+    console.error('Image preparation failed:', {
+      filename: options.filename,
+      contentType: type,
+      size: options.file.size,
+      error,
+    })
+    if (error instanceof Error && /timeout/i.test(error.message)) {
+      throw new ImageProcessingError(`图片处理超时，请先手动压缩至 ${sizeLabel}`)
     }
     throw new ImageProcessingError(`图片压缩失败（格式损坏、像素过大、处理超时或运行环境不支持），请先手动压缩至 ${sizeLabel}`)
   }

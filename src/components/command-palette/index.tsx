@@ -33,19 +33,13 @@ import {
   supportedPlatforms,
   viewModeConfig,
 } from '@/config'
-import {
-  copyImage,
-  copyPlatform,
-  exportImage,
-  exportMarkdown,
-  exportPdf,
-  formatMarkdown,
-  getIcon,
-  handleImportFiles,
-  printPreview,
-  toggleTheme,
-  uploadMarkdownImages,
-} from '@/lib/actions'
+import { copyPlatform } from '@/lib/actions/copy-platform'
+import { exportMarkdown } from '@/lib/actions/export-markdown'
+import { formatMarkdown } from '@/lib/actions/format'
+import { getIcon } from '@/lib/actions/icon-map'
+import { handleImportFiles } from '@/lib/actions/import-file'
+import { toggleTheme } from '@/lib/actions/toggle-theme'
+import { uploadMarkdownImages } from '@/lib/actions/upload-images'
 import { trackEvent } from '@/lib/analytics'
 import { useCommandPaletteStore } from '@/stores/command-palette'
 import { useEditorStore } from '@/stores/editor'
@@ -158,25 +152,41 @@ export function CommandPalette() {
 
   const handleExportImage = useCallback(async () => {
     closePanel()
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'image', 'menu')
+    const { exportImage } = await import('@/lib/actions/export-image')
     await exportImage()
   }, [closePanel])
 
   const handleCopyImage = useCallback(async () => {
     closePanel()
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('copy', 'image', 'menu')
+    const { copyImage } = await import('@/lib/actions/export-image')
     await copyImage()
   }, [closePanel])
 
   const handleExportPdf = useCallback(async () => {
     closePanel()
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'pdf', 'menu')
+    const { exportPdf } = await import('@/lib/actions/export-pdf')
     await exportPdf()
   }, [closePanel])
 
-  const handlePrintPreview = useCallback(() => {
+  const handlePrintPreview = useCallback(async () => {
     closePanel()
+    if (import.meta.env.SSR) {
+      return
+    }
     trackEvent('export', 'print', 'menu')
+    const { printPreview } = await import('@/lib/actions/export-pdf')
     printPreview()
   }, [closePanel])
 

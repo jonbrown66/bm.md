@@ -3,7 +3,8 @@ import { GIFEncoder } from 'gifenc'
 import { parseGIF } from 'gifuct-js'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { compressGif } from './compress-gif.server'
+import { compressAnimatedWebp, compressGif } from './compress-gif.server'
+import { MAX_GIF_FRAMES } from './image-upload-policy'
 
 const palette = [
   [0, 0, 0],
@@ -312,5 +313,152 @@ describe('gif compression', () => {
   it('rejects an already expired deadline', async () => {
     const input = makeGif(8, 6, [solidFrame(8, 6, 1, 100), solidFrame(8, 6, 2, 100)])
     await expect(compressGif(input, { ...budget(), deadline: Date.now() - 1 })).rejects.toThrow()
+  })
+
+  it('caps output frames at MAX_GIF_FRAMES for long GIFs while preserving total duration and loop', async () => {
+    const frames = Array.from({ length: 360 }, (_, index) => solidFrame(16, 12, (index % 4) + 1, 100))
+    const input = makeGif(16, 12, frames, 2)
+    const original = await sharp(input, { animated: true }).metadata()
+    const output = await compressGif(input, budget())
+    const result = await sharp(output, { animated: true }).metadata()
+    expect(result.format).toBe('gif')
+    expect(result.pages).toBeGreaterThan(1)
+    expect(result.pages).toBeLessThanOrEqual(MAX_GIF_FRAMES)
+    expect(totalDelay(result.delay)).toBe(totalDelay(original.delay))
+    expect(result.loop).toBe(original.loop)
+  })
+})
+
+async function makeAnimatedWebp(
+  width: number,
+  height: number,
+  frames: { rgba: Uint8Array, delay: number }[],
+  loop = 0,
+): Promise<Uint8Array> {
+  const combined = new Uint8Array(width * height * 4 * frames.length)
+  for (const [index, frame] of frames.entries()) {
+    combined.set(frame.rgba, index * width * height * 4)
+  }
+  const webp = await sharp(combined, {
+    raw: { width, height: height * frames.length, channels: 4, pageHeight: height },
+    limitInputPixels: false,
+  })
+    .webp({ delay: frames.map(frame => frame.delay), loop, lossless: true, effort: 0 })
+    .toBuffer()
+  return new Uint8Array(webp)
+}
+
+function solidRgba(width: number, height: number, r: number, g: number, b: number, a = 255): Uint8Array {
+  const rgba = new Uint8Array(width * height * 4)
+  for (let offset = 0; offset < rgba.length; offset += 4) {
+    rgba[offset] = r
+    rgba[offset + 1] = g
+    rgba[offset + 2] = b
+    rgba[offset + 3] = a
+  }
+  return rgba
+}
+
+describe('animated webp compression', () => {
+  it.each([0, 1, 3])('preserves loop metadata and total duration for WebP loop %i', async (loop) => {
+    const input = await makeAnimatedWebp(12, 8, [
+      { rgba: solidRgba(12, 8, 255, 0, 0), delay: 60 },
+      { rgba: solidRgba(12, 8, 0, 255, 0), delay: 120 },
+      { rgba: solidRgba(12, 8, 0, 0, 255), delay: 90 },
+    ], loop)
+    const original = await sharp(input, { animated: true }).metadata()
+    const result = await readAnimation(await compressAnimatedWebp(input, budget()))
+    expect(result.metadata.format).toBe('gif')
+    expect(result.frames).toHaveLength(3)
+    expect(totalDelay(result.metadata.delay)).toBe(totalDelay(original.delay))
+    expect(result.metadata.loop).toBe(original.loop)
+  })
+
+  it('preserves alpha transparency when converting animated WebP to GIF', async () => {
+    const frame1 = solidRgba(10, 8, 0, 0, 0, 0)
+    frame1[0] = 255
+    frame1[3] = 255
+    const frame2 = solidRgba(10, 8, 0, 0, 0, 0)
+    frame2[4] = 0
+    frame2[5] = 255
+    frame2[7] = 255
+    const input = await makeAnimatedWebp(10, 8, [
+      { rgba: frame1, delay: 100 },
+      { rgba: frame2, delay: 120 },
+    ])
+    const result = await readAnimation(await compressAnimatedWebp(input, budget()))
+    expect(result.frames).toHaveLength(2)
+    expect(pixelAt(result.frames[0], 10, 0, 0)).toEqual([255, 0, 0, 255])
+    expect(pixelAt(result.frames[0], 10, 1, 0)).toEqual([0, 0, 0, 0])
+    expect(pixelAt(result.frames[1], 10, 0, 0)).toEqual([0, 0, 0, 0])
+    expect(pixelAt(result.frames[1], 10, 1, 0)).toEqual([0, 255, 0, 255])
+  })
+
+  it('compresses an animated WebP above 120M total pixels and 300 frames via chunked decoding', async () => {
+    const width = 1000
+    const height = 800
+    const pages = 320
+    const raw = new Uint8Array(width * height * pages * 3)
+    for (let page = 0; page < pages; page++) {
+      const value = (page * 17) % 256
+      raw.fill(value, page * width * height * 3, (page + 1) * width * height * 3)
+    }
+    const webp = await sharp(raw, {
+      raw: { width, height: height * pages, channels: 3, pageHeight: height },
+      limitInputPixels: false,
+    })
+      .webp({ delay: Array.from({ length: pages }, () => 40), loop: 0, lossless: true, effort: 0 })
+      .toBuffer()
+    expect(width * height * pages).toBeGreaterThan(120_000_000)
+
+    const output = await compressAnimatedWebp(new Uint8Array(webp), {
+      maxBytes: 4 * 1024 * 1024,
+      deadline: Date.now() + 60_000,
+    })
+    const result = await sharp(output, { animated: true }).metadata()
+    expect(output.byteLength).toBeLessThanOrEqual(4 * 1024 * 1024)
+    expect(result.format).toBe('gif')
+    expect(result.pages).toBeGreaterThan(1)
+    expect(result.pages).toBeLessThanOrEqual(MAX_GIF_FRAMES)
+    expect(totalDelay(result.delay)).toBe(pages * 40)
+    expect(result.loop).toBe(0)
+  }, 60_000)
+
+  it('fits a tighter byte budget by reducing quality while keeping animation', async () => {
+    const width = 96
+    const height = 96
+    let state = 0x12345678
+    const frames = Array.from({ length: 8 }, () => {
+      const rgba = new Uint8Array(width * height * 4)
+      for (let offset = 0; offset < rgba.length; offset += 4) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0
+        rgba[offset] = (state >>> 24) & 0xFF
+        rgba[offset + 1] = (state >>> 16) & 0xFF
+        rgba[offset + 2] = (state >>> 8) & 0xFF
+        rgba[offset + 3] = 255
+      }
+      return { rgba, delay: 100 }
+    })
+    const input = await makeAnimatedWebp(width, height, frames, 2)
+    const generous = await compressAnimatedWebp(input, budget())
+    const maxBytes = Math.floor(generous.byteLength * 0.6)
+    const output = await compressAnimatedWebp(input, budget(maxBytes))
+    expect(output.byteLength).toBeLessThanOrEqual(maxBytes)
+    const result = await readAnimation(output)
+    expect(result.metadata.format).toBe('gif')
+    expect(result.frames.length).toBeGreaterThan(1)
+    expect(totalDelay(result.metadata.delay)).toBe(800)
+    expect(result.metadata.loop).toBe(2)
+  }, 30_000)
+
+  it('rejects cancelled signal and expired deadline for WebP', async () => {
+    const input = await makeAnimatedWebp(8, 6, [
+      { rgba: solidRgba(8, 6, 255, 0, 0), delay: 100 },
+      { rgba: solidRgba(8, 6, 0, 255, 0), delay: 100 },
+    ])
+    const controller = new AbortController()
+    controller.abort()
+    await expect(compressAnimatedWebp(input, { ...budget(), signal: controller.signal })).rejects.toThrow()
+    await expect(compressAnimatedWebp(input, { ...budget(), deadline: Date.now() - 1 })).rejects.toThrow()
   })
 })

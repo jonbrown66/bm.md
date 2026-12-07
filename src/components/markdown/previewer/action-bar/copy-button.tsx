@@ -8,7 +8,7 @@ import { platformConfig } from '@/config'
 import JuejinIcon from '@/icons/juejin'
 import WechatIcon from '@/icons/wechat'
 import ZhihuIcon from '@/icons/zhihu'
-import { copyPlatform } from '@/lib/actions'
+import { copyPlatform } from '@/lib/actions/copy-platform'
 import { trackEvent } from '@/lib/analytics'
 import { usePlatformCopy } from './use-platform-copy'
 

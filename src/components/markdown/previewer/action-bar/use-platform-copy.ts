@@ -86,7 +86,7 @@ export function usePlatformCopy(platform: Platform): PlatformCopyResult {
       let finalHtml = result.result
 
       // Process Mermaid diagrams
-      if (finalHtml.includes('class="mermaid"')) {
+      if (!import.meta.env.SSR && finalHtml.includes('class="mermaid"')) {
         const parser = new DOMParser()
         const doc = parser.parseFromString(finalHtml, 'text/html')
         const nodes = Array.from(doc.querySelectorAll('.mermaid'))

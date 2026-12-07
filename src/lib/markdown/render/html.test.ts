@@ -1,5 +1,7 @@
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { composeRenderCss, render } from './html'
+import { composeRenderCss, loadPreviewCss, render, renderStructure } from './html'
 
 describe('markdown -> html render (general)', () => {
   it('renders default and named markdown highlights', async () => {
@@ -310,5 +312,95 @@ describe('i18n support', () => {
 
     expect(html).toContain('脚注')
     expect(html).not.toContain('Footnotes')
+  })
+})
+
+describe('preview structure & css decoupling', () => {
+  it('renderStructure returns semantic HTML without inline styles and detects KaTeX', async () => {
+    const plain = await renderStructure({ markdown: '# 标题\n\n普通段落 [链接](https://example.com)' })
+    expect(plain.hasKatex).toBe(false)
+    expect(plain.html).toContain('<h1')
+    expect(plain.html).toContain('footnote-ref')
+    expect(plain.html).not.toContain('style="')
+
+    const math = await renderStructure({ markdown: '行内公式 $E=mc^2$' })
+    expect(math.hasKatex).toBe(true)
+    expect(math.html).toContain('class="katex"')
+  })
+
+  it('reuses cached frozen processor across consecutive renders without state leakage', async () => {
+    const first = await renderStructure({ markdown: '[链接A](https://a.example.com)' })
+    const second = await renderStructure({ markdown: '[链接B](https://b.example.com)' })
+
+    expect(first.html).toContain('https://a.example.com')
+    expect(first.html).not.toContain('https://b.example.com')
+    expect(second.html).toContain('https://b.example.com')
+    expect(second.html).not.toContain('https://a.example.com')
+    expect(second.html).toContain('[1]')
+    expect(second.html).not.toContain('[2]')
+  })
+
+  it('loadPreviewCss short-circuits empty options and preserves theme/code order', async () => {
+    expect(await loadPreviewCss({})).toBe('')
+
+    const withCustom = await loadPreviewCss({
+      markdownStyle: 'professional',
+      codeTheme: 'kimbie-light',
+      hasKatex: false,
+      customCss: '#bm-md h1 { color: red; }',
+    })
+    expect(withCustom).toContain('#bm-md h1 { color: red; }')
+
+    const kikoCss = composeRenderCss({
+      markdownStyle: 'kiko',
+      markdownStyleCss: '#bm-md pre { color: #111; }',
+      codeThemeCss: '.hljs { color: #fff; }',
+      katexCss: '.katex { font-size: 1em; }',
+      customCss: '#bm-md h1 { color: blue; }',
+    })
+    expect(kikoCss.indexOf('.hljs')).toBeLessThan(kikoCss.indexOf('#bm-md pre'))
+    expect(kikoCss.indexOf('.katex')).toBeLessThan(kikoCss.indexOf('#bm-md h1'))
+
+    const sanaCss = composeRenderCss({
+      markdownStyle: 'sana',
+      markdownStyleCss: '#bm-md pre { color: #111; }',
+      codeThemeCss: '.hljs { color: #fff; }',
+    })
+    expect(sanaCss.indexOf('.hljs')).toBeLessThan(sanaCss.indexOf('#bm-md pre'))
+  })
+
+  it('inlines numbered section headings only for sana theme across platforms', async () => {
+    const markdown = '## 第一节\n\n### 小节标题\n\n## 第二节'
+    const sanaCssPath = fileURLToPath(new URL('../../../themes/markdown-style/sana.css', import.meta.url))
+    const sanaCss = await readFile(sanaCssPath, 'utf8')
+
+    const sanaHtml = await render({
+      markdown,
+      markdownStyle: 'sana',
+      customCss: sanaCss,
+      platform: 'wechat',
+    })
+    expect(sanaHtml).toContain('bm-heading-index')
+    expect(sanaHtml).toContain('>01</span>')
+    expect(sanaHtml).toContain('>02</span>')
+    expect(sanaHtml).toContain('border-right: 1px solid #cbd5e1')
+
+    const kikoHtml = await render({
+      markdown,
+      markdownStyle: 'kiko',
+      platform: 'wechat',
+    })
+    expect(kikoHtml).not.toContain('bm-heading-index')
+    expect(kikoHtml).not.toContain('>01</span>')
+  })
+
+  it('resets h2 heading numbers between consecutive renderStructure calls', async () => {
+    const first = await renderStructure({ markdown: '## 甲\n\n## 乙' })
+    const second = await renderStructure({ markdown: '## 丙' })
+
+    expect(first.html).toContain('>01</span>')
+    expect(first.html).toContain('>02</span>')
+    expect(second.html).toContain('>01</span>')
+    expect(second.html).not.toContain('>02</span>')
   })
 })

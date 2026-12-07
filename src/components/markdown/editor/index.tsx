@@ -1,9 +1,14 @@
+import type { ComponentType } from 'react'
 import { ClientOnly } from '@tanstack/react-router'
 import { lazy } from 'react'
 import { FileTabs } from '@/components/file-tabs'
 import { EditorFallback } from './fallback'
 
-const CodeMirrorEditor = lazy(() => import('./editor'))
+const CodeMirrorEditor = lazy((): Promise<{ default: ComponentType }> =>
+  import.meta.env.SSR
+    ? Promise.resolve({ default: () => null })
+    : import('./editor'),
+)
 
 export default function MarkdownEditor() {
   return (

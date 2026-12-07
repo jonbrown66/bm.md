@@ -10,7 +10,8 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { editorCommandConfig, navigationConfig, viewModeConfig } from '@/config'
-import { getIcon, toggleTheme } from '@/lib/actions'
+import { getIcon } from '@/lib/actions/icon-map'
+import { toggleTheme } from '@/lib/actions/toggle-theme'
 import { trackEvent } from '@/lib/analytics'
 import {
   PREVIEW_WIDTH_DESKTOP,

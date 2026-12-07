@@ -12,6 +12,7 @@ const XHS_THEME_SURFACES: Record<string, string> = {
   botanical: '#fffffe',
   kiko: '#fffffe',
   professional: '#fffffe',
+  sana: '#fffffe',
 }
 
 export function getXhsPageBackground(markdownStyle: string) {
@@ -141,6 +142,35 @@ ${getXhsTextFlowCss()}
   padding-bottom: 0 !important;
 }
 
+.xhs-article #bm-md .bm-heading-index {
+  display: none;
+}
+
+.xhs-page[data-markdown-style="sana"] .xhs-article #bm-md h2 {
+  display: flex !important;
+  align-items: center !important;
+  color: #1d4ed8 !important;
+}
+
+.xhs-page[data-markdown-style="sana"] .xhs-article #bm-md h2 .bm-heading-index {
+  display: inline-block !important;
+  flex-shrink: 0 !important;
+  font-size: ${Math.round(scaledFontSize * 2.08)}px !important;
+  line-height: 1 !important;
+  font-weight: 600 !important;
+  color: #1d4ed8 !important;
+  opacity: 0.85 !important;
+  font-variant-numeric: tabular-nums !important;
+  padding-right: ${12 * XHS_LAYOUT_SCALE}px !important;
+  margin-right: ${12 * XHS_LAYOUT_SCALE}px !important;
+  border-right: ${Math.max(1, Math.round(XHS_LAYOUT_SCALE))}px solid #cbd5e1 !important;
+}
+
+.xhs-page[data-markdown-style="sana"] .xhs-article #bm-md h2 .bm-heading-text {
+  flex: 1 !important;
+  min-width: 0 !important;
+}
+
 .xhs-article #bm-md h3 {
   font-size: ${Math.round(scaledFontSize * 1.44)}px !important;
 }
@@ -260,11 +290,14 @@ ${getXhsTextFlowCss()}
 }
 
 .xhs-page[data-markdown-style="kiko"] .xhs-cover-title,
-.xhs-page[data-markdown-style="kiko"] .xhs-page-number {
+.xhs-page[data-markdown-style="kiko"] .xhs-page-number,
+.xhs-page[data-markdown-style="sana"] .xhs-cover-title,
+.xhs-page[data-markdown-style="sana"] .xhs-page-number {
   color: #0751cf;
 }
 
-.xhs-page[data-markdown-style="kiko"] .xhs-cover-subtitle {
+.xhs-page[data-markdown-style="kiko"] .xhs-cover-subtitle,
+.xhs-page[data-markdown-style="sana"] .xhs-cover-subtitle {
   color: #475569;
 }
 

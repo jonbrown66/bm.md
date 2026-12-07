@@ -1,11 +1,21 @@
+import type { ComponentType } from 'react'
 import { ClientOnly } from '@tanstack/react-router'
-import { lazy } from 'react'
+import { lazy, Suspense } from 'react'
 import { usePreviewStore } from '@/stores/preview'
 import { PreviewerFallback } from './fallback'
 import MarkdownPreviewerSidebar from './sidebar'
-import { XhsPreview } from './xhs-preview'
 
-const MarkdownRender = lazy(() => import('./render'))
+const MarkdownRender = lazy((): Promise<{ default: ComponentType }> =>
+  import.meta.env.SSR
+    ? Promise.resolve({ default: () => null })
+    : import('./render'),
+)
+
+const XhsPreview = lazy((): Promise<{ default: ComponentType }> =>
+  import.meta.env.SSR
+    ? Promise.resolve({ default: () => null })
+    : import('./xhs-preview').then(mod => ({ default: mod.XhsPreview })),
+)
 
 export default function MarkdownPreviewer() {
   const previewMode = usePreviewStore(state => state.previewMode)
@@ -20,12 +30,16 @@ export default function MarkdownPreviewer() {
         {previewMode === 'xhs'
           ? (
               <ClientOnly fallback={<PreviewerFallback />}>
-                <XhsPreview />
+                <Suspense fallback={<PreviewerFallback />}>
+                  <XhsPreview />
+                </Suspense>
               </ClientOnly>
             )
           : (
               <ClientOnly fallback={<PreviewerFallback />}>
-                <MarkdownRender />
+                <Suspense fallback={<PreviewerFallback />}>
+                  <MarkdownRender />
+                </Suspense>
               </ClientOnly>
             )}
       </div>

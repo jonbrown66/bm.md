@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { editorCommandConfig } from '@/config'
-import { uploadMarkdownImages } from '@/lib/actions'
+import { uploadMarkdownImages } from '@/lib/actions/upload-images'
 import { trackEvent } from '@/lib/analytics'
 import { useFilesStore } from '@/stores/files'
 

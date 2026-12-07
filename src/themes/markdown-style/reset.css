@@ -56,6 +56,11 @@
   margin: 0;
 }
 
+/* 章节编号默认隐藏，仅在需要自动编号的主题中显式展示 */
+#bm-md .bm-heading-index {
+  display: none;
+}
+
 /* 可选色 Markdown 高亮：=={red}文本==；大字号强调：=={big}文本== */
 #bm-md mark[data-highlight='yellow'] {
   background-color: #f6e7a8;

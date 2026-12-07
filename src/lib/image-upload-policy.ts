@@ -8,6 +8,8 @@ export const MAX_SOURCE_IMAGE_BYTES = 50 * 1024 * 1024
 export const SOURCE_IMAGE_SIZE_ERROR = '原始图片不能超过 50MB，请先缩小图片'
 export const MAX_IMAGE_FRAME_PIXELS = 40_000_000
 export const MAX_ANIMATED_IMAGE_PIXELS = 120_000_000
+/** 微信公众号后台限制单张 GIF 不超过 300 帧。 */
+export const MAX_GIF_FRAMES = 300
 export const IMAGE_PROCESSING_TIMEOUT_MS = 90_000
 export const GIF_WORKING_MEMORY_BYTES = 256 * 1024 * 1024
 export const MAX_GIF_OUTPUT_PIXELS = 1_000_000

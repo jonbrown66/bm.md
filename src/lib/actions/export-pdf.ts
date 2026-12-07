@@ -43,8 +43,10 @@ function createCaptureLayoutPlugin(
       if (!(clone instanceof HTMLElement))
         return
 
+      const targetDoc = context.element.ownerDocument ?? document
+      const targetWin = targetDoc.defaultView ?? window
       const sourceWidth = context.element.getBoundingClientRect().width
-      const holder = document.createElement('div')
+      const holder = targetDoc.createElement('div')
       holder.style.cssText = [
         'position: absolute',
         'left: -100000px',
@@ -55,12 +57,12 @@ function createCaptureLayoutPlugin(
         'overflow: visible',
       ].join(';')
 
-      document.body.append(holder)
+      targetDoc.body.append(holder)
       holder.append(clone)
 
       try {
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+        await new Promise<void>(resolve => targetWin.requestAnimationFrame(() => resolve()))
+        await new Promise<void>(resolve => targetWin.requestAnimationFrame(() => resolve()))
 
         const rootRect = clone.getBoundingClientRect()
         const boundaries: ElementBoundary[] = []
@@ -316,6 +318,10 @@ function alignPageBreaksToRaster(
 }
 
 async function exportPreviewToPdf(exportPreview: PreviewIframe, loadingToast: string | number, fileName?: string) {
+  if (import.meta.env.SSR) {
+    return
+  }
+
   const { snapdom } = await import('@zumer/snapdom')
   const { default: JsPDF } = await import('jspdf')
   const restoreImages = await inlineImages([exportPreview.content])

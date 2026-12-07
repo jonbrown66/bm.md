@@ -5,6 +5,10 @@ import { usePreviewStore } from '@/stores/preview'
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null
 
 async function loadMermaid() {
+  if (import.meta.env.SSR) {
+    return null
+  }
+
   mermaidPromise ??= import('mermaid').then((mod) => {
     mod.default.initialize(mermaidConfig)
     return mod.default
@@ -57,6 +61,9 @@ export async function renderMermaidNodes(container: HTMLElement) {
   }
 
   const mermaid = await loadMermaid()
+  if (!mermaid) {
+    return
+  }
 
   const state = usePreviewStore.getState()
   const baseFontSize = state.xhsFontSize || 14
@@ -229,13 +236,6 @@ export async function renderMermaidNodes(container: HTMLElement) {
       node.innerHTML = `<p class="text-red-500 font-mono text-sm p-2 bg-red-50 rounded">${error instanceof Error ? error.message : String(error)}</p>`
     }
   }))
-}
-
-export function cleanInlineStyles(html: string) {
-  return html
-    .replace(/font-family\s*:[^;"]+;?/gi, '')
-    .replace(/font-size\s*:[^;"]+;?/gi, '')
-    .replace(/line-height\s*:[^;"]+;?/gi, '')
 }
 
 export async function waitForImages(container: HTMLElement) {

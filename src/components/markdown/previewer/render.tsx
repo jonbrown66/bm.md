@@ -1,13 +1,14 @@
 /* eslint-disable react-dom/no-unsafe-iframe-sandbox -- 预览 iframe 需要同源 DOM 访问和脚本执行来渲染 Mermaid 与同步内容。 */
 import { debounce } from 'es-toolkit'
 import morphdom from 'morphdom'
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import { usePreviewScrollSync } from '@/components/markdown/hooks/use-scroll-sync'
 import { Phone } from '@/components/mockups/iphone'
 import { Safari } from '@/components/mockups/safari'
 import { mermaidConfig } from '@/config/mermaid'
 import { setPreviewImageCaptionVisibility } from '@/lib/actions/preview'
 import { getMarkdownLocaleTexts } from '@/lib/locale'
+import { isDarkCodeTheme, loadPreviewCss } from '@/lib/markdown/render/preview-css'
 import { useEditorStore } from '@/stores/editor'
 import { useFilesStore } from '@/stores/files'
 import { PREVIEW_WIDTH_MOBILE, usePreviewStore } from '@/stores/preview'
@@ -15,10 +16,15 @@ import { PREVIEW_WIDTH_MOBILE, usePreviewStore } from '@/stores/preview'
 import iframeShell from './iframe-shell.html?raw'
 
 const RENDER_DEBOUNCE_MS = 500
+const PREVIEW_STYLE_ID = 'bm-preview-style'
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null
 
 async function loadMermaid() {
+  if (import.meta.env.SSR) {
+    return null
+  }
+
   mermaidPromise ??= import('mermaid').then((mod) => {
     mod.default.initialize(mermaidConfig)
     return mod.default
@@ -33,6 +39,9 @@ async function renderMermaidNodes(nodes: HTMLElement[], iframeDoc: Document | nu
   }
 
   const mermaid = await loadMermaid()
+  if (!mermaid) {
+    return
+  }
 
   await Promise.all(nodes.map(async (node, index) => {
     try {
@@ -71,23 +80,65 @@ export default function MarkdownRender() {
   const markdownStyle = usePreviewStore(state => state.markdownStyle)
   const codeTheme = usePreviewStore(state => state.codeTheme)
   const customCss = usePreviewStore(state => state.customCss)
-  const renderedHtml = usePreviewStore(state => state.getRenderedHtml('html'))
-  const setRenderedHtml = usePreviewStore(state => state.setRenderedHtml)
+  const previewStructure = usePreviewStore(state => state.previewStructure)
+  const setPreviewStructure = usePreviewStore(state => state.setPreviewStructure)
 
   const { iframeRef, onIframeLoad: onScrollSyncLoad } = usePreviewScrollSync({
     enabled: enableScrollSync,
   })
 
+  const [previewCss, setPreviewCss] = useState('')
   const iframeReadyRef = useRef(false)
   const pendingHtmlRef = useRef<string | null>(null)
   const renderSeqRef = useRef(0)
-  const renderedHtmlRef = useRef(renderedHtml)
+  const cssSeqRef = useRef(0)
+  const previewHtmlRef = useRef(previewStructure.html)
+  const previewCssRef = useRef(previewCss)
+  const darkCodeTheme = isDarkCodeTheme(codeTheme)
+  const darkCodeThemeRef = useRef(darkCodeTheme)
 
   useEffect(() => {
-    renderedHtmlRef.current = renderedHtml
-  }, [renderedHtml])
+    previewHtmlRef.current = previewStructure.html
+  }, [previewStructure.html])
 
-  const updateIframeContent = useCallback((html: string) => {
+  useEffect(() => {
+    previewCssRef.current = previewCss
+  }, [previewCss])
+
+  useEffect(() => {
+    darkCodeThemeRef.current = darkCodeTheme
+  }, [darkCodeTheme])
+
+  const updateIframeStyle = useCallback((css: string, isDark: boolean) => {
+    const iframeDoc = iframeRef.current?.contentDocument
+    if (!iframeDoc) {
+      return
+    }
+
+    let styleEl = iframeDoc.getElementById(PREVIEW_STYLE_ID) as HTMLStyleElement | null
+    if (!styleEl) {
+      styleEl = iframeDoc.createElement('style')
+      styleEl.id = PREVIEW_STYLE_ID
+      const shellStyle = iframeDoc.head.querySelector('style')
+      if (shellStyle) {
+        iframeDoc.head.insertBefore(styleEl, shellStyle)
+      }
+      else {
+        iframeDoc.head.appendChild(styleEl)
+      }
+    }
+
+    if (styleEl.textContent !== css) {
+      styleEl.textContent = css
+    }
+
+    const section = iframeDoc.getElementById('bm-md')
+    if (section) {
+      section.classList.toggle('code-theme-dark', isDark)
+    }
+  }, [iframeRef])
+
+  const updateIframeContent = useCallback((html: string, isDark: boolean) => {
     const iframe = iframeRef.current
     const body = iframe?.contentDocument?.body
 
@@ -97,7 +148,10 @@ export default function MarkdownRender() {
     }
 
     const wrapper = document.createElement('body')
-    wrapper.innerHTML = html
+    if (html) {
+      const codeThemeClass = isDark ? ' class="code-theme-dark"' : ''
+      wrapper.innerHTML = `<section id="bm-md"${codeThemeClass}>${html}</section>`
+    }
 
     morphdom(body, wrapper, {
       childrenOnly: true,
@@ -123,9 +177,10 @@ export default function MarkdownRender() {
     setPreviewImageCaptionVisibility(iframeRef.current, showImageCaption)
     onScrollSyncLoad()
 
-    const htmlToRender = pendingHtmlRef.current ?? renderedHtmlRef.current
+    updateIframeStyle(previewCssRef.current, darkCodeThemeRef.current)
+    const htmlToRender = pendingHtmlRef.current ?? previewHtmlRef.current
     if (htmlToRender) {
-      updateIframeContent(htmlToRender)
+      updateIframeContent(htmlToRender, darkCodeThemeRef.current)
       pendingHtmlRef.current = null
     }
 
@@ -160,7 +215,7 @@ export default function MarkdownRender() {
         window.open(href, '_blank', 'noopener')
       })
     }
-  }, [onScrollSyncLoad, showImageCaption, updateIframeContent, iframeRef])
+  }, [onScrollSyncLoad, showImageCaption, updateIframeContent, updateIframeStyle, iframeRef])
 
   useEffect(() => {
     if (iframeReadyRef.current) {
@@ -169,52 +224,64 @@ export default function MarkdownRender() {
   }, [iframeRef, showImageCaption])
 
   useEffect(() => {
-    if (!renderedHtml) {
-      return
-    }
+    const seq = cssSeqRef.current + 1
+    cssSeqRef.current = seq
 
+    void loadPreviewCss({
+      markdownStyle,
+      codeTheme,
+      hasKatex: previewStructure.hasKatex,
+      customCss,
+    }).then((css) => {
+      if (seq === cssSeqRef.current) {
+        setPreviewCss(css)
+      }
+    })
+  }, [markdownStyle, codeTheme, customCss, previewStructure.hasKatex])
+
+  useEffect(() => {
     if (iframeReadyRef.current) {
-      updateIframeContent(renderedHtml)
+      updateIframeStyle(previewCss, darkCodeTheme)
     }
-    else {
-      pendingHtmlRef.current = renderedHtml
+  }, [previewCss, darkCodeTheme, updateIframeStyle])
+
+  useEffect(() => {
+    if (iframeReadyRef.current) {
+      updateIframeContent(previewStructure.html, darkCodeThemeRef.current)
     }
-  }, [renderedHtml, updateIframeContent])
+    else if (previewStructure.html) {
+      pendingHtmlRef.current = previewStructure.html
+    }
+  }, [previewStructure.html, updateIframeContent])
 
   const scheduleRender = useMemo(
     () => debounce(async (
       isCurrent: () => boolean,
       nextContent: string,
-      styleId: string,
-      themeId: string,
-      customCssValue: string,
       enableRefLinks: boolean,
       openNewWin: boolean,
     ) => {
       try {
         const { markdown } = await import('@/lib/markdown/browser')
-        const result = await markdown.render({
+        const result = await markdown.preview({
           markdown: nextContent,
-          markdownStyle: styleId,
-          codeTheme: themeId,
-          customCss: customCssValue,
           enableFootnoteLinks: enableRefLinks,
           openLinksInNewWindow: openNewWin,
           ...getMarkdownLocaleTexts(),
         })
 
         if (isCurrent()) {
-          setRenderedHtml('html', result.result)
+          setPreviewStructure(result)
         }
       }
       catch (error) {
         if (isCurrent()) {
           const message = error instanceof Error ? error.message : '转换失败'
-          setRenderedHtml('html', message)
+          setPreviewStructure({ html: message, hasKatex: false })
         }
       }
     }, RENDER_DEBOUNCE_MS),
-    [setRenderedHtml],
+    [setPreviewStructure],
   )
 
   useEffect(() => {
@@ -223,9 +290,6 @@ export default function MarkdownRender() {
     scheduleRender(
       () => seq === renderSeqRef.current,
       deferredContent,
-      markdownStyle,
-      codeTheme,
-      customCss,
       enableFootnoteLinks,
       openLinksInNewWindow,
     )
@@ -233,7 +297,7 @@ export default function MarkdownRender() {
     return () => {
       scheduleRender.cancel()
     }
-  }, [deferredContent, markdownStyle, codeTheme, customCss, enableFootnoteLinks, openLinksInNewWindow, scheduleRender])
+  }, [deferredContent, enableFootnoteLinks, openLinksInNewWindow, scheduleRender])
 
   const isMobile = previewWidth === PREVIEW_WIDTH_MOBILE
 

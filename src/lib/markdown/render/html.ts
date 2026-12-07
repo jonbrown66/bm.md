@@ -1,6 +1,6 @@
 import type { Plugin } from 'unified'
 import type { Platform } from './adapters'
-import juice from 'juice'
+import type { PreviewCssOptions } from './preview-css'
 import rehypeExternalLinks from 'rehype-external-links'
 import rehypeGithubAlert from 'rehype-github-alert'
 import rehypeHighlight from 'rehype-highlight'
@@ -14,11 +14,21 @@ import remarkMath from 'remark-math'
 import remarkParse from 'remark-parse'
 import remarkRehype from 'remark-rehype'
 import { unified } from 'unified'
-import { loadCodeThemeCss } from '@/themes/code-theme/loader'
-import { loadMarkdownStyleCss } from '@/themes/markdown-style/loader'
-import { loadKatexCss } from '../utils'
 import { getAdapterPlugins } from './adapters'
-import { rehypeDivToSection, rehypeFigureWrapper, rehypeFootnoteLinks, rehypeMarkHighlight, rehypeWrapTextNodes, remarkFrontmatterTable, remarkMermaid } from './plugins'
+import {
+  rehypeDivToSection,
+  rehypeFigureWrapper,
+  rehypeFootnoteLinks,
+  rehypeHeadingIndex,
+  rehypeMarkHighlight,
+  rehypeWrapTextNodes,
+  remarkFrontmatterTable,
+  remarkMermaid,
+} from './plugins'
+import { composeRenderCss, isDarkCodeTheme, loadPreviewCss } from './preview-css'
+
+export { composeRenderCss, isDarkCodeTheme, loadPreviewCss }
+export type { PreviewCssOptions }
 
 export interface RenderOptions {
   markdown: string
@@ -33,6 +43,21 @@ export interface RenderOptions {
   referenceTitle?: string
 }
 
+export interface StructureRenderOptions {
+  markdown: string
+  enableFootnoteLinks?: boolean
+  openLinksInNewWindow?: boolean
+  showImageCaption?: boolean
+  platform?: Platform
+  footnoteLabel?: string
+  referenceTitle?: string
+}
+
+export interface StructureRenderResult {
+  html: string
+  hasKatex: boolean
+}
+
 interface ProcessorOptions {
   enableFootnoteLinks?: boolean
   openLinksInNewWindow?: boolean
@@ -42,12 +67,11 @@ interface ProcessorOptions {
   referenceTitle?: string
 }
 
-interface ComposeCssOptions {
-  markdownStyle?: string
-  markdownStyleCss?: string
-  codeThemeCss?: string
-  katexCss?: string
-  customCss?: string
+const MAX_PROCESSOR_CACHE_SIZE = 32
+const NUMBERED_HEADING_STYLES = new Set(['sana'])
+
+function stripHeadingIndexMarkup(html: string): string {
+  return html.replace(/<span class="bm-heading-index" aria-hidden="true">[^<]*<\/span>/g, '')
 }
 
 const sanitizeSchema = {
@@ -74,18 +98,14 @@ const sanitizeSchema = {
   },
 }
 
-const darkCodeThemeIds = new Set([
-  'catppuccin-frappe',
-  'catppuccin-macchiato',
-  'catppuccin-mocha',
-  'kimbie-dark',
-  'panda-syntax-dark',
-  'paraiso-dark',
-  'rose-pine',
-  'tokyo-night-dark',
-])
-
-function createProcessor({ enableFootnoteLinks, openLinksInNewWindow, showImageCaption = true, platform = 'html', footnoteLabel = 'Footnotes', referenceTitle = 'References' }: ProcessorOptions) {
+function createProcessor({
+  enableFootnoteLinks = true,
+  openLinksInNewWindow = true,
+  showImageCaption = true,
+  platform = 'html',
+  footnoteLabel = 'Footnotes',
+  referenceTitle = 'References',
+}: ProcessorOptions) {
   const processor = unified()
     .use(remarkParse)
     .use(remarkGfm)
@@ -131,18 +151,86 @@ function createProcessor({ enableFootnoteLinks, openLinksInNewWindow, showImageC
 
   processor.use(rehypeDivToSection)
   processor.use(rehypeWrapTextNodes)
-
+  processor.use(rehypeHeadingIndex)
   processor.use(rehypeStringify, { allowDangerousHtml: true })
+  processor.freeze()
 
   return processor
 }
 
-export function composeRenderCss({ markdownStyle, markdownStyleCss = '', codeThemeCss = '', katexCss = '', customCss = '' }: ComposeCssOptions): string {
-  const baseCss = markdownStyle === 'kiko'
-    ? [codeThemeCss, markdownStyleCss, katexCss, customCss]
-    : [markdownStyleCss, codeThemeCss, katexCss, customCss]
+type CachedProcessor = ReturnType<typeof createProcessor>
+const processorCache = new Map<string, CachedProcessor>()
 
-  return baseCss.filter(Boolean).join('\n')
+function getProcessor(options: ProcessorOptions): CachedProcessor {
+  const {
+    enableFootnoteLinks = true,
+    openLinksInNewWindow = true,
+    showImageCaption = true,
+    platform = 'html',
+    footnoteLabel = 'Footnotes',
+    referenceTitle = 'References',
+  } = options
+
+  const cacheKey = JSON.stringify([
+    enableFootnoteLinks,
+    openLinksInNewWindow,
+    showImageCaption,
+    platform,
+    footnoteLabel,
+    referenceTitle,
+  ])
+
+  const cached = processorCache.get(cacheKey)
+  if (cached) {
+    return cached
+  }
+
+  const processor = createProcessor({
+    enableFootnoteLinks,
+    openLinksInNewWindow,
+    showImageCaption,
+    platform,
+    footnoteLabel,
+    referenceTitle,
+  })
+
+  if (processorCache.size >= MAX_PROCESSOR_CACHE_SIZE) {
+    const oldestKey = processorCache.keys().next().value
+    if (oldestKey !== undefined) {
+      processorCache.delete(oldestKey)
+    }
+  }
+  processorCache.set(cacheKey, processor)
+
+  return processor
+}
+
+export async function renderStructure(options: StructureRenderOptions): Promise<StructureRenderResult> {
+  const {
+    markdown,
+    enableFootnoteLinks = true,
+    openLinksInNewWindow = true,
+    showImageCaption = true,
+    platform = 'html',
+    footnoteLabel = 'Footnotes',
+    referenceTitle = 'References',
+  } = options
+
+  const processor = getProcessor({
+    enableFootnoteLinks,
+    openLinksInNewWindow,
+    showImageCaption,
+    platform,
+    footnoteLabel,
+    referenceTitle,
+  })
+  const html = (await processor.process(markdown)).toString()
+
+  const hasKatex = html.includes('class="katex"')
+    || html.includes('class="katex-display"')
+    || html.includes('class="katex-mathml"')
+
+  return { html, hasKatex }
 }
 
 export async function render(options: RenderOptions): Promise<string> {
@@ -159,7 +247,8 @@ export async function render(options: RenderOptions): Promise<string> {
     referenceTitle = 'References',
   } = options
 
-  const processor = createProcessor({
+  const { html, hasKatex } = await renderStructure({
+    markdown,
     enableFootnoteLinks,
     openLinksInNewWindow,
     showImageCaption,
@@ -167,26 +256,19 @@ export async function render(options: RenderOptions): Promise<string> {
     footnoteLabel,
     referenceTitle,
   })
-  const html = (await processor.process(markdown)).toString()
 
-  const hasKatex = html.includes('class="katex"')
-    || html.includes('class="katex-display"')
-    || html.includes('class="katex-mathml"')
+  const renderHtml = markdownStyle && NUMBERED_HEADING_STYLES.has(markdownStyle)
+    ? html
+    : stripHeadingIndexMarkup(html)
 
   if (!markdownStyle && !codeTheme && !hasKatex && !customCss) {
-    return html
+    return renderHtml
   }
 
-  const [markdownStyleCss, codeThemeCss, katexCss] = await Promise.all([
-    markdownStyle ? loadMarkdownStyleCss(markdownStyle) : Promise.resolve(''),
-    codeTheme ? loadCodeThemeCss(codeTheme) : Promise.resolve(''),
-    hasKatex ? loadKatexCss() : Promise.resolve(''),
-  ])
-  let css = composeRenderCss({
+  let css = await loadPreviewCss({
     markdownStyle,
-    markdownStyleCss: markdownStyleCss ?? '',
-    codeThemeCss: codeThemeCss ?? '',
-    katexCss: katexCss ?? '',
+    codeTheme,
+    hasKatex,
     customCss,
   })
 
@@ -212,10 +294,11 @@ export async function render(options: RenderOptions): Promise<string> {
     `
   }
 
-  const codeThemeClass = codeTheme && darkCodeThemeIds.has(codeTheme) ? ' class="code-theme-dark"' : ''
-  const wrapped = `<section id="bm-md"${codeThemeClass}>${html}</section>`
+  const codeThemeClass = isDarkCodeTheme(codeTheme) ? ' class="code-theme-dark"' : ''
+  const wrapped = `<section id="bm-md"${codeThemeClass}>${renderHtml}</section>`
 
   try {
+    const { default: juice } = await import('juice')
     return juice.inlineContent(wrapped, css, {
       inlinePseudoElements: true,
       preserveImportant: true,

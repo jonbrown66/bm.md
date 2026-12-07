@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { GIFEncoder } from 'gifenc'
 import sharp from 'sharp'
 import { describe, expect, it } from 'vitest'
-import { MAX_SOURCE_IMAGE_BYTES, MAX_UPLOAD_IMAGE_BYTES } from './image-upload-policy'
+import { MAX_GIF_FRAMES, MAX_SOURCE_IMAGE_BYTES, MAX_UPLOAD_IMAGE_BYTES } from './image-upload-policy'
 import { prepareUploadImage } from './prepare-upload-image.server'
 
 function options(bytes: Uint8Array, type = 'image/png', filename = 'test.png') {
@@ -118,8 +118,9 @@ describe('image upload preparation', () => {
   })
 
   it('preserves a real multi-frame animation with more than 40M total pixels', async () => {
-    const frames = 410
-    const frameSize = 320 * 320 * 3
+    const frames = 250
+    const dimension = 416
+    const frameSize = dimension * dimension * 3
     const raw = new Uint8Array(frameSize * frames)
     for (let frame = 0; frame < frames; frame++) {
       for (let pixel = frame * frameSize; pixel < (frame + 1) * frameSize; pixel += 3) {
@@ -127,9 +128,10 @@ describe('image upload preparation', () => {
         raw[pixel + 1] = frame % 2 ? 0 : 255
       }
     }
-    const gif = await sharp(raw, { raw: { width: 320, height: 320 * frames, channels: 3, pageHeight: 320 } })
+    const gif = await sharp(raw, { raw: { width: dimension, height: dimension * frames, channels: 3, pageHeight: dimension } })
       .gif({ delay: Array.from({ length: frames }, () => 30), loop: 2, effort: 1 })
       .toBuffer()
+    expect(dimension * dimension * frames).toBeGreaterThan(40_000_000)
     expect((await sharp(gif, { animated: true }).metadata()).pages).toBe(frames)
     const result = await prepareUploadImage(options(pad(gif), 'image/gif', 'anim.gif'))
     expect(result.contentType).toBe('image/gif')
@@ -138,13 +140,16 @@ describe('image upload preparation', () => {
 
   it('passes through a compatible GIF above 120M total pixels without decoding all frames', async () => {
     const encoder = GIFEncoder()
-    const index = new Uint8Array(640 * 480)
-    for (let frame = 0; frame < 400; frame++) {
+    const index = new Uint8Array(800 * 640)
+    for (let frame = 0; frame < 250; frame++) {
       index.fill(frame % 2)
-      encoder.writeFrame(index, 640, 480, { palette: [[255, 255, 255], [0, 0, 0]], delay: 30, repeat: 2 })
+      encoder.writeFrame(index, 800, 640, { palette: [[255, 255, 255], [0, 0, 0]], delay: 30, repeat: 2 })
     }
     encoder.finish()
-    const original = options(encoder.bytes(), 'image/gif', 'compatible.gif')
+    const bytes = encoder.bytes()
+    expect(800 * 640 * 250).toBeGreaterThan(120_000_000)
+    expect(bytes.byteLength).toBeLessThanOrEqual(MAX_UPLOAD_IMAGE_BYTES)
+    const original = options(bytes, 'image/gif', 'compatible.gif')
     expect(await (await prepareUploadImage(original)).file.arrayBuffer()).toEqual(await original.file.arrayBuffer())
   })
 
@@ -183,10 +188,58 @@ describe('image upload preparation', () => {
     expect(result.file.size).toBeLessThanOrEqual(MAX_UPLOAD_IMAGE_BYTES)
     expect(output.pages).toBeGreaterThan(1)
     expect(output.pages).toBeLessThan(frames)
+    expect(output.pages).toBeLessThanOrEqual(MAX_GIF_FRAMES)
     expect(output.loop).toBe(metadata.loop)
     expect(output.delay?.reduce((total, delay) => total + delay, 0)).toBe(frames * 30)
     console.info(`120M+ GIF: ${frames} frames -> ${output.pages} frames, ${result.file.size} bytes, ${Math.round(performance.now() - startedAt)}ms`)
   }, 90_000)
+
+  it('compresses a small GIF with more than 300 frames to satisfy WeChat frame limit', async () => {
+    const frames = 360
+    const encoder = GIFEncoder()
+    const index = new Uint8Array(32 * 32)
+    for (let frame = 0; frame < frames; frame++) {
+      index.fill(frame % 2)
+      encoder.writeFrame(index, 32, 32, { palette: [[255, 255, 255], [0, 0, 0]], delay: 50, repeat: 2 })
+    }
+    encoder.finish()
+    const gif = encoder.bytes()
+    expect(gif.byteLength).toBeLessThanOrEqual(MAX_UPLOAD_IMAGE_BYTES)
+    const result = await prepareUploadImage(options(gif, 'image/gif', 'many-frames.gif'))
+    const output = await sharp(await result.file.arrayBuffer(), { animated: true }).metadata()
+    expect(result.contentType).toBe('image/gif')
+    expect(output.pages).toBeGreaterThan(1)
+    expect(output.pages).toBeLessThanOrEqual(MAX_GIF_FRAMES)
+    expect(output.loop).toBe(3)
+    expect(output.delay?.reduce((total, delay) => total + delay, 0)).toBe(frames * 50)
+  })
+
+  it('compresses an animated WebP above 120M total pixels and 300 frames into a compliant GIF', async () => {
+    const width = 1000
+    const height = 800
+    const frames = 320
+    const raw = new Uint8Array(width * height * frames * 3)
+    for (let frame = 0; frame < frames; frame++) {
+      raw.fill((frame * 17) % 256, frame * width * height * 3, (frame + 1) * width * height * 3)
+    }
+    const webp = await sharp(raw, {
+      raw: { width, height: height * frames, channels: 3, pageHeight: height },
+      limitInputPixels: false,
+    })
+      .webp({ delay: Array.from({ length: frames }, () => 40), loop: 0, lossless: true, effort: 0 })
+      .toBuffer()
+    expect(width * height * frames).toBeGreaterThan(120_000_000)
+
+    const result = await prepareUploadImage(options(new Uint8Array(webp), 'image/webp', 'shot-02.webp'))
+    const output = await sharp(await result.file.arrayBuffer(), { animated: true }).metadata()
+    expect(result.contentType).toBe('image/gif')
+    expect(result.filename).toBe('shot-02.gif')
+    expect(result.file.size).toBeLessThanOrEqual(MAX_UPLOAD_IMAGE_BYTES)
+    expect(output.pages).toBeGreaterThan(1)
+    expect(output.pages).toBeLessThanOrEqual(MAX_GIF_FRAMES)
+    expect(output.loop).toBe(0)
+    expect(output.delay?.reduce((total, delay) => total + delay, 0)).toBe(frames * 40)
+  }, 60_000)
 
   it('compresses a real noisy GIF larger than 5MB while retaining its animation', async () => {
     const frames = 128

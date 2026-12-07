@@ -1,8 +1,8 @@
 import { onError } from '@orpc/server'
 import { RPCHandler } from '@orpc/server/message-port'
-import { router } from './router'
+import { workerRouter } from './worker-router'
 
-const handler = new RPCHandler(router, {
+const handler = new RPCHandler(workerRouter, {
   interceptors: [onError(console.error)],
 })
 

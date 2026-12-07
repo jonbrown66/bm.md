@@ -1,9 +1,10 @@
+import type { ComponentProps, ComponentType } from 'react'
 import type { XhsCoverDocument } from '@/lib/xhs/cover-document'
 import type { XhsRenderedPage } from '@/lib/xhs/preview-pagination'
 import { Slider as SliderPrimitive } from '@base-ui/react/slider'
 import { debounce } from 'es-toolkit'
 import { Download, Pencil, RotateCcw, SlidersHorizontal } from 'lucide-react'
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -11,13 +12,12 @@ import { Label } from '@/components/ui/label'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { exportXhsImage, exportXhsImages } from '@/lib/actions'
 import { getMarkdownLocaleTexts } from '@/lib/locale'
+import { isDarkCodeTheme, loadPreviewCss } from '@/lib/markdown/render/preview-css'
 import { createDefaultCoverDocument } from '@/lib/xhs/cover-document'
 import { getCoverDocument, getLatestSavedCoverStyle } from '@/lib/xhs/cover-storage'
 import { formatXhsContentPageFooter } from '@/lib/xhs/footer'
 import {
-  cleanInlineStyles,
   inlineRemoteImages,
   renderMermaidNodes,
   waitForImages,
@@ -35,8 +35,15 @@ import { getXhsFontOption, XHS_FONT_OPTIONS } from '@/lib/xhs/typography'
 import { useEditorStore } from '@/stores/editor'
 import { useFilesStore } from '@/stores/files'
 import { usePreviewStore } from '@/stores/preview'
-import { XhsCoverEditor } from './xhs-cover-editor'
 import { XhsPage } from './xhs-page'
+
+type XhsCoverEditorProps = ComponentProps<typeof import('./xhs-cover-editor').XhsCoverEditor>
+
+const XhsCoverEditor = lazy((): Promise<{ default: ComponentType<XhsCoverEditorProps> }> =>
+  import.meta.env.SSR
+    ? Promise.resolve({ default: () => null })
+    : import('./xhs-cover-editor').then(mod => ({ default: mod.XhsCoverEditor })),
+)
 
 const XHS_CONTENT_DEBOUNCE_MS = 500
 const XHS_RENDER_DEBOUNCE_MS = 100
@@ -127,8 +134,8 @@ const XhsPreviewContent = memo(({
   const markdownStyle = usePreviewStore(state => state.markdownStyle)
   const codeTheme = usePreviewStore(state => state.codeTheme)
   const customCss = usePreviewStore(state => state.customCss)
-  const renderedHtml = usePreviewStore(state => state.getRenderedHtml('html'))
-  const setRenderedHtml = usePreviewStore(state => state.setRenderedHtml)
+  const previewStructure = usePreviewStore(state => state.previewStructure)
+  const setPreviewStructure = usePreviewStore(state => state.setPreviewStructure)
   const xhsPaginationMode = usePreviewStore(state => state.xhsPaginationMode)
   const setXhsPaginationMode = usePreviewStore(state => state.setXhsPaginationMode)
   const xhsFontSize = usePreviewStore(state => state.xhsFontSize)
@@ -147,8 +154,10 @@ const XhsPreviewContent = memo(({
   const measureRef = useRef<HTMLDivElement>(null)
   const exportPagesRef = useRef<HTMLDivElement>(null)
   const renderSeqRef = useRef(0)
+  const cssSeqRef = useRef(0)
   const prepareSeqRef = useRef(0)
   const paginationSeqRef = useRef(0)
+  const [previewCss, setPreviewCss] = useState('')
   const [renderedPages, setRenderedPages] = useState<XhsRenderedPage[]>([])
   const [isRendering, setIsRendering] = useState(false)
   const [isExporting, setIsExporting] = useState(false)
@@ -202,33 +211,27 @@ const XhsPreviewContent = memo(({
     () => debounce(async (
       isCurrent: () => boolean,
       nextContent: string,
-      styleId: string,
-      themeId: string,
-      customCssValue: string,
       enableRefLinks: boolean,
       openNewWin: boolean,
     ) => {
       setIsRendering(true)
       try {
         const { markdown } = await import('@/lib/markdown/browser')
-        const result = await markdown.render({
+        const result = await markdown.preview({
           markdown: nextContent,
-          markdownStyle: styleId,
-          codeTheme: themeId,
-          customCss: customCssValue,
           enableFootnoteLinks: enableRefLinks,
           openLinksInNewWindow: openNewWin,
           ...getMarkdownLocaleTexts(),
         })
 
         if (isCurrent()) {
-          setRenderedHtml('html', result.result)
+          setPreviewStructure(result)
         }
       }
       catch (error) {
         if (isCurrent()) {
           const message = error instanceof Error ? error.message : '转换失败'
-          setRenderedHtml('html', message)
+          setPreviewStructure({ html: message, hasKatex: false })
         }
       }
       finally {
@@ -237,7 +240,7 @@ const XhsPreviewContent = memo(({
         }
       }
     }, XHS_RENDER_DEBOUNCE_MS),
-    [setRenderedHtml],
+    [setPreviewStructure],
   )
 
   useEffect(() => {
@@ -246,9 +249,6 @@ const XhsPreviewContent = memo(({
     scheduleRender(
       () => seq === renderSeqRef.current,
       content,
-      markdownStyle,
-      codeTheme,
-      customCss,
       enableFootnoteLinks,
       openLinksInNewWindow,
     )
@@ -256,15 +256,36 @@ const XhsPreviewContent = memo(({
     return () => {
       scheduleRender.cancel()
     }
-  }, [content, markdownStyle, codeTheme, customCss, enableFootnoteLinks, openLinksInNewWindow, scheduleRender])
+  }, [content, enableFootnoteLinks, openLinksInNewWindow, scheduleRender])
+
+  useEffect(() => {
+    const seq = cssSeqRef.current + 1
+    cssSeqRef.current = seq
+
+    void loadPreviewCss({
+      markdownStyle,
+      codeTheme,
+      hasKatex: previewStructure.hasKatex,
+      customCss,
+    }).then((css) => {
+      if (seq === cssSeqRef.current) {
+        setPreviewCss(css)
+      }
+    })
+  }, [markdownStyle, codeTheme, customCss, previewStructure.hasKatex])
 
   useEffect(() => {
     const seq = prepareSeqRef.current + 1
     prepareSeqRef.current = seq
     const abortController = new AbortController()
+    const structureHtml = previewStructure.html
+    const codeThemeClass = isDarkCodeTheme(codeTheme) ? ' class="code-theme-dark"' : ''
+    const wrappedHtml = structureHtml
+      ? `<section id="bm-md"${codeThemeClass}>${structureHtml}</section>`
+      : ''
 
     const prepare = async () => {
-      if (!renderedHtml) {
+      if (!wrappedHtml) {
         if (seq === prepareSeqRef.current) {
           setPreparedHtml('')
           setIsPreparing(false)
@@ -275,7 +296,7 @@ const XhsPreviewContent = memo(({
       setIsPreparing(true)
       try {
         const temp = document.createElement('div')
-        temp.innerHTML = cleanInlineStyles(renderedHtml)
+        temp.innerHTML = wrappedHtml
 
         await renderMermaidNodes(temp)
         if (seq !== prepareSeqRef.current) {
@@ -335,7 +356,7 @@ const XhsPreviewContent = memo(({
       catch (err) {
         console.error('XHS HTML prepare error:', err)
         if (seq === prepareSeqRef.current) {
-          setPreparedHtml(cleanInlineStyles(renderedHtml))
+          setPreparedHtml(wrappedHtml)
         }
       }
       finally {
@@ -349,7 +370,7 @@ const XhsPreviewContent = memo(({
     return () => {
       abortController.abort()
     }
-  }, [renderedHtml])
+  }, [previewStructure.html, codeTheme])
 
   const calculatePages = useCallback(async () => {
     const seq = paginationSeqRef.current + 1
@@ -429,7 +450,7 @@ const XhsPreviewContent = memo(({
     })
 
     return () => window.cancelAnimationFrame(frame)
-  }, [calculatePages, xhsFontSize, xhsLineHeight, xhsPadding, xhsFontFamily])
+  }, [calculatePages, previewCss, xhsFontSize, xhsLineHeight, xhsPadding, xhsFontFamily])
 
   const pageCountText = useMemo(() => {
     if (isRendering || isPreparing) {
@@ -440,8 +461,12 @@ const XhsPreviewContent = memo(({
   }, [isRendering, isPreparing, renderedPages.length])
 
   const handleExport = async () => {
+    if (import.meta.env.SSR) {
+      return
+    }
     setIsExporting(true)
     try {
+      const { exportXhsImages } = await import('@/lib/actions/export-xhs-image')
       await exportXhsImages()
     }
     finally {
@@ -450,8 +475,12 @@ const XhsPreviewContent = memo(({
   }
 
   const handleExportPage = async (pageIndex: number) => {
+    if (import.meta.env.SSR) {
+      return
+    }
     setExportingPageIndex(pageIndex)
     try {
+      const { exportXhsImage } = await import('@/lib/actions/export-xhs-image')
       await exportXhsImage(pageIndex)
     }
     finally {
@@ -459,11 +488,14 @@ const XhsPreviewContent = memo(({
     }
   }
 
-  const hasContent = renderedHtml.trim().length > 0
+  const hasContent = previewStructure.html.trim().length > 0
   const totalPageCount = renderedPages.length + 1
 
   return (
     <div className="flex size-full flex-col overflow-hidden">
+      <style id="bm-xhs-theme-style">
+        {previewCss}
+      </style>
       <style>
         {getXhsArticleCss(xhsFontSize, xhsLineHeight, xhsPadding, xhsFontFamily)}
       </style>
@@ -849,14 +881,16 @@ const XhsPreviewContent = memo(({
         )}
       </div>
       {coverEditorOpen && activeFileId && (
-        <XhsCoverEditor
-          open={coverEditorOpen}
-          fileId={activeFileId}
-          document={coverDocument}
-          savedStyleId={coverStyleId}
-          onOpenChange={setCoverEditorOpen}
-          onSaved={handleCoverSaved}
-        />
+        <Suspense fallback={null}>
+          <XhsCoverEditor
+            open={coverEditorOpen}
+            fileId={activeFileId}
+            document={coverDocument}
+            savedStyleId={coverStyleId}
+            onOpenChange={setCoverEditorOpen}
+            onSaved={handleCoverSaved}
+          />
+        </Suspense>
       )}
     </div>
   )

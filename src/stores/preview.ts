@@ -10,6 +10,11 @@ type PreviewWidth = typeof PREVIEW_WIDTH_MOBILE | typeof PREVIEW_WIDTH_DESKTOP
 export type PreviewMode = 'mobile' | 'desktop' | 'xhs'
 export type XhsPaginationMode = 'auto-height' | 'semantic-block'
 
+export interface PreviewStructure {
+  html: string
+  hasKatex: boolean
+}
+
 export function normalizePreviewMarkdownStyle(markdownStyle: unknown) {
   return typeof markdownStyle === 'string' && markdownStyleIds.includes(markdownStyle)
     ? markdownStyle
@@ -46,6 +51,9 @@ interface PreviewState {
   setRenderedHtml: (platform: Platform, html: string) => void
   getRenderedHtml: (platform: Platform) => string
   clearRenderedHtmlCache: () => void
+
+  previewStructure: PreviewStructure
+  setPreviewStructure: (structure: PreviewStructure) => void
 
   xhsFontSize: number
   setXhsFontSize: (size: number) => void
@@ -134,6 +142,18 @@ export const usePreviewStore = create<PreviewState>()(
       }),
       getRenderedHtml: platform => get().renderedHtmlMap[platform] ?? '',
       clearRenderedHtmlCache: () => set({ renderedHtmlMap: {} }),
+
+      previewStructure: { html: '', hasKatex: false },
+      setPreviewStructure: structure => set((state) => {
+        if (
+          state.previewStructure.html === structure.html
+          && state.previewStructure.hasKatex === structure.hasKatex
+        ) {
+          return state
+        }
+
+        return { previewStructure: structure }
+      }),
     }),
     {
       name: 'bm.md.preview',

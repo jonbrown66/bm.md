@@ -150,6 +150,10 @@ async function capturePage(
 }
 
 async function exportXhsPages(pageIndex?: number, customTitle?: string) {
+  if (import.meta.env.SSR) {
+    return
+  }
+
   const pages = Array.from(
     document.querySelectorAll<HTMLElement>('[data-xhs-export-page="true"]'),
   )

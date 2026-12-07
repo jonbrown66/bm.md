@@ -1,4 +1,4 @@
-import type { IconName } from '@/lib/actions'
+import type { IconName } from '@/lib/actions/icon-map'
 import type { EditorBooleanKey, EditorBooleanSetterKey } from '@/stores/editor'
 
 // ========== 类型定义 ==========

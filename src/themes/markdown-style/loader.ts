@@ -17,6 +17,15 @@ const themeModules: Record<string, () => Promise<{ default: string }>> = {
     return { default: `${blueprint.default}\n${kiko.default}` }
   },
   professional: () => import('./professional.css?raw'),
+  sana: async () => {
+    const [blueprint, kiko, sana] = await Promise.all([
+      import('./blueprint.css?raw'),
+      import('./kiko.css?raw'),
+      import('./sana.css?raw'),
+    ])
+
+    return { default: `${blueprint.default}\n${kiko.default}\n${sana.default}` }
+  },
 }
 
 export async function loadMarkdownStyleCss(id: string): Promise<string | undefined> {

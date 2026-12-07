@@ -1,9 +1,9 @@
 import type { RouterClient } from '@orpc/server'
-import type { router } from './router'
+import type { workerRouter } from './worker-router'
 import { createORPCClient, onError } from '@orpc/client'
 import { RPCLink } from '@orpc/client/message-port'
 
-type Client = RouterClient<typeof router>
+type Client = RouterClient<typeof workerRouter>
 
 let workerPromise: Promise<Client> | null = null
 
@@ -21,6 +21,7 @@ function getWorker() {
 
 export const markdown: Client['markdown'] = {
   render: (...input) => getWorker().then(w => w.markdown.render(...input)),
+  preview: (...input) => getWorker().then(w => w.markdown.preview(...input)),
   parse: (...input) => getWorker().then(w => w.markdown.parse(...input)),
   extract: (...input) => getWorker().then(w => w.markdown.extract(...input)),
   lint: (...input) => getWorker().then(w => w.markdown.lint(...input)),
